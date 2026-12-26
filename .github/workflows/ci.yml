@@ -44,14 +44,19 @@ jobs:
         run: pnpm exec playwright install --with-deps
       - name: Run tests
         run: pnpm test
+      # Pull requests are only checked, never deployed
       - name: Configure AWS credentials
+        if: github.event_name != 'pull_request'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           role-duration-seconds: 1000
           aws-region: us-east-1
       - name: Deploy
+        if: github.event_name != 'pull_request'
         env:
+          CMS_GITHUB_CLIENT_ID: ${{ secrets.CMS_GITHUB_CLIENT_ID }}
+          CMS_GITHUB_CLIENT_SECRET: ${{ secrets.CMS_GITHUB_CLIENT_SECRET }}
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
         run: |
           pulumi login 's3://recetalias-pulumi-state?region=us-east-1'

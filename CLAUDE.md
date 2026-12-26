@@ -16,7 +16,7 @@ pnpm test:e2e          # Same as above
 pnpm playwright test e2e/homepage.test.ts  # Run a single test file
 ```
 
-Deployment (requires `.env` with `AWS_PROFILE` and `PULUMI_CONFIG_PASSPHRASE`):
+Deployment (requires `.env` with the variables in `.env.example`):
 ```bash
 pnpm sso               # Refresh AWS SSO credentials
 pnpm deploy:local      # Login to Pulumi + deploy to AWS
@@ -24,7 +24,7 @@ pnpm deploy:local      # Login to Pulumi + deploy to AWS
 
 ## Architecture
 
-**Recetalias** is a fully static SvelteKit site. All content lives in JSON files under `src/lib/data/` — there is no database. Git acts as the backend; Decap CMS commits changes to those JSON files.
+**Recetalias** is a fully static SvelteKit site. All content lives in JSON files under `src/lib/data/` — there is no database. Git acts as the backend; Decap CMS commits changes to those JSON files using each editor's own GitHub login.
 
 ### Data flow
 
@@ -42,7 +42,8 @@ pnpm deploy:local      # Login to Pulumi + deploy to AWS
 - `src/lib/data/` — `recipes.json`, `ingredients.json`
 - `src/lib/schemas/recipe.ts` — Valibot schemas (`RecipeSchema`, `RecipesFileSchema`)
 - `src/lib/components/ui/` — shadcn-svelte base components
-- `infra/index.ts` — Pulumi AWS infrastructure (S3, CloudFront, ACM)
+- `infra/index.ts` — Pulumi AWS infrastructure (S3, CloudFront, ACM, Lambda)
+- `infra/cms-auth/index.mjs` — GitHub login for the recipe editor (`/api/auth`), see "Recipe editor" in `README.md`
 - `e2e/` — Playwright E2E tests
 
 ## Code Style

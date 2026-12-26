@@ -1,12 +1,9 @@
 backend:
-  name: git-gateway
+  name: github
   repo: merojosa/recetalias
   branch: main
-  auth_type: pkce
-  base_url: https://auth.decapbridge.com
-  auth_endpoint: /sites/a7221cd4-0fa7-4580-924a-e4a0f9115624/pkce
-  auth_token_endpoint: /sites/a7221cd4-0fa7-4580-924a-e4a0f9115624/token
-  gateway_url: https://gateway.decapbridge.com
+  base_url: https://recetalias.com
+  auth_endpoint: api/auth
 
   commit_messages:
     create: Create {{collection}} “{{slug}}” - {{author-name}}
@@ -15,14 +12,6 @@ backend:
     uploadMedia: Upload “{{path}}” - {{author-name}}
     deleteMedia: Delete “{{path}}” - {{author-name}}
     openAuthoring: Message {{message}} - {{author-name}}
-
-auth:
-  email_claim: email
-  first_name_claim: first_name
-  last_name_claim: last_name
-  avatar_url_claim: avatar_url
-
-logo_url: https://decapbridge.com/decapcms-with-bridge.svg
 
 site_url: https://recetalias.com
 
