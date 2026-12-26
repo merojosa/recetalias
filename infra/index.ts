@@ -10,6 +10,15 @@ const errorDocument = config.get('errorDocument') || 'error.html';
 const domainName = 'recetalias.com';
 const subdomainName = `www.${domainName}`;
 
+// Fail before touching anything if the recipe editor login is not configured
+const requireEnv = (name: string): string => {
+	const value = process.env[name];
+	if (!value) throw new Error(`Missing ${name}. See "Recipe editor" in README.md`);
+	return value;
+};
+const cmsGithubClientId = requireEnv('CMS_GITHUB_CLIENT_ID');
+const cmsGithubClientSecret = pulumi.secret(requireEnv('CMS_GITHUB_CLIENT_SECRET'));
+
 // ACM certificate for the domain
 const certificate = new aws.acm.Certificate('certificate', {
 	domainName: domainName,
@@ -44,17 +53,6 @@ const publicAccessBlock = new aws.s3.BucketPublicAccessBlock('public-access-bloc
 	blockPublicAcls: false
 });
 
-// Use a synced folder to manage the files of the website.
-const bucketFolder = new synced_folder.S3BucketFolder(
-	'bucket-folder',
-	{
-		path: path,
-		bucketName: bucket.bucket,
-		acl: 'public-read'
-	},
-	{ dependsOn: [ownershipControls, publicAccessBlock] }
-);
-
 // CloudFront Function to append .html to paths without extensions
 const urlRewriteFunction = new aws.cloudfront.Function('url-rewrite-function', {
 	runtime: 'cloudfront-js-2.0',
@@ -75,6 +73,42 @@ const urlRewriteFunction = new aws.cloudfront.Function('url-rewrite-function', {
 }`
 });
 
+// Login for the recipe editor, served by CloudFront under /api/auth
+const cmsAuthRole = new aws.iam.Role('cms-auth-role', {
+	assumeRolePolicy: aws.iam.assumeRolePolicyForPrincipal({ Service: 'lambda.amazonaws.com' })
+});
+
+new aws.iam.RolePolicyAttachment('cms-auth-logs', {
+	role: cmsAuthRole.name,
+	policyArn: aws.iam.ManagedPolicy.AWSLambdaBasicExecutionRole
+});
+
+const cmsAuthFunction = new aws.lambda.Function('cms-auth', {
+	runtime: aws.lambda.Runtime.NodeJS24dX,
+	handler: 'index.handler',
+	role: cmsAuthRole.arn,
+	timeout: 10,
+	code: new pulumi.asset.FileArchive('./cms-auth'),
+	environment: {
+		variables: {
+			SITE_URL: `https://${domainName}`,
+			CMS_GITHUB_CLIENT_ID: cmsGithubClientId,
+			CMS_GITHUB_CLIENT_SECRET: cmsGithubClientSecret
+		}
+	}
+});
+
+const cmsAuthUrl = new aws.lambda.FunctionUrl('cms-auth-url', {
+	functionName: cmsAuthFunction.name,
+	authorizationType: 'AWS_IAM'
+});
+
+const cmsAuthAccessControl = new aws.cloudfront.OriginAccessControl('cms-auth-access-control', {
+	originAccessControlOriginType: 'lambda',
+	signingBehavior: 'always',
+	signingProtocol: 'sigv4'
+});
+
 const cdn = new aws.cloudfront.Distribution(
 	'cdn',
 	{
@@ -90,6 +124,28 @@ const cdn = new aws.cloudfront.Distribution(
 					httpsPort: 443,
 					originSslProtocols: ['TLSv1.2']
 				}
+			},
+			{
+				originId: 'cms-auth',
+				domainName: cmsAuthUrl.functionUrl.apply((url) => new URL(url).hostname),
+				originAccessControlId: cmsAuthAccessControl.id,
+				customOriginConfig: {
+					originProtocolPolicy: 'https-only',
+					httpPort: 80,
+					httpsPort: 443,
+					originSslProtocols: ['TLSv1.2']
+				}
+			}
+		],
+		orderedCacheBehaviors: [
+			{
+				pathPattern: '/api/auth*',
+				targetOriginId: 'cms-auth',
+				viewerProtocolPolicy: 'redirect-to-https',
+				allowedMethods: ['GET', 'HEAD'],
+				cachedMethods: ['GET', 'HEAD'],
+				cachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad', // Managed-CachingDisabled
+				originRequestPolicyId: 'b689b0a8-53d0-40ab-baf2-68738e2966ac' // Managed-AllViewerExceptHostHeader
 			}
 		],
 		defaultCacheBehavior: {
@@ -138,6 +194,36 @@ const cdn = new aws.cloudfront.Distribution(
 		}
 	},
 	{ dependsOn: [certificateValidation] } // Let's wait for DNS validation to complete
+);
+
+// Only our CloudFront distribution can call the login function. AWS requires both permissions.
+const cmsAuthPermissions = [
+	new aws.lambda.Permission('cms-auth-invoke-url', {
+		function: cmsAuthFunction.name,
+		action: 'lambda:InvokeFunctionUrl',
+		principal: 'cloudfront.amazonaws.com',
+		sourceArn: cdn.arn,
+		functionUrlAuthType: 'AWS_IAM'
+	}),
+	new aws.lambda.Permission('cms-auth-invoke', {
+		function: cmsAuthFunction.name,
+		action: 'lambda:InvokeFunction',
+		principal: 'cloudfront.amazonaws.com',
+		sourceArn: cdn.arn,
+		invokedViaFunctionUrl: true
+	})
+];
+
+// Use a synced folder to manage the files of the website.
+// It goes after the login so the editor is never published without a working login.
+const bucketFolder = new synced_folder.S3BucketFolder(
+	'bucket-folder',
+	{
+		path: path,
+		bucketName: bucket.bucket,
+		acl: 'public-read'
+	},
+	{ dependsOn: [ownershipControls, publicAccessBlock, ...cmsAuthPermissions] }
 );
 
 new command.local.Command(
